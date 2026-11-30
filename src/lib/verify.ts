@@ -1,10 +1,11 @@
 import type { Rewrite } from "./llm";
+import { isHeading, stripMark } from "./resume";
 export type Bullet = { id: string; t: string };
 export const norm = (s: string) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim();
 export const has = (src: string, quote: string) => quote.length >= 10 && norm(src).includes(norm(quote));
 
 export function splitBullets(text: string): Bullet[] {
-  return text.split("\n").map((s) => s.replace(/^[\s•\-–*▪·]+/, "").trim())
+  return text.split("\n").map((s) => stripMark(s))
     .filter((s) => s.length >= 40 && !/^[A-Z\s&]+$/.test(s)).slice(0, 60)
     .map((t, i) => ({ id: "b" + (i + 1), t }));
 }
@@ -45,13 +46,12 @@ export function coverage(resume: string, reqs: string[]) {
 }
 
 export type Section = { name: string; body: string };
-const HEAD = /^(summary|profile|objective|experience|work experience|professional experience|employment|education|skills|technical skills|projects|certifications?|achievements|awards|publications|languages|interests)$/i;
 /** Splits resume text into named sections so each can be reviewed and edited on its own. */
 export function splitSections(text: string): Section[] {
   const out: Section[] = []; let cur: Section = { name: "Contact", body: "" };
   for (const line of text.split("\n")) {
     const t = line.trim().replace(/:$/, "");
-    if (t && t.length < 40 && (HEAD.test(t) || /^[A-Z][A-Z &/]{3,}$/.test(t))) { out.push(cur); cur = { name: t, body: "" }; }
+    if (isHeading(t)) { out.push(cur); cur = { name: t, body: "" }; }
     else cur.body += line + "\n";
   }
   out.push(cur);

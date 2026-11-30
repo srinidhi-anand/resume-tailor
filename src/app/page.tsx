@@ -1,19 +1,30 @@
 "use client";
-import { useMemo, useState } from "react";
-import { analyse, testConn, PROVIDERS, type Provider, type Analysis } from "@/lib/llm";
-import { splitBullets, splitSections, joinSections, checkRewrite, applyEdits, has, norm, coverage, type Section, type Bullet } from "@/lib/verify";
-import { readFile } from "@/lib/parse";
-import { buildPdf, buildDocx, save, share, TEMPLATES, fileBase, candidateName, layout, isHead, type TemplateId } from "@/lib/export";
+import { useEffect, useMemo, useState } from "react";
+import { analyse, coverLetter, testConn, PROVIDERS, type Provider, type Analysis } from "@/lib/llm";
+import { unsupported, splitBullets, splitSections, joinSections, checkRewrite, applyEdits, has, norm, coverage, type Section, type Bullet } from "@/lib/verify";
+import { readFile, type Loaded } from "@/lib/parse";
+import { normalizeText } from "@/lib/resume";
+import { buildPdf, buildDocx, save, share, TEMPLATES, fileBase, type TemplateId } from "@/lib/export";
+import { parseContact, contactErrors, checkEmail, EMPTY, type Contact } from "@/lib/contact";
+import { ContactForm, EmailField } from "./ContactForm";
+import { Preview } from "./Preview";
+import { Tracker, type App } from "./Tracker";
 
 type S = Set<string>;
 const toggle = (s: S, id: string) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; };
 const without = (s: S, ids: string[]) => new Set([...s].filter((x) => !ids.includes(x)));
+const b64 = async (b: Blob) => { const u = new Uint8Array(await b.arrayBuffer()); let o = ""; for (let i = 0; i < u.length; i += 0x8000) o += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(o); };
 
 export default function Page() {
   const [provider, setProvider] = useState<Provider>("anthropic"), [model, setModel] = useState(PROVIDERS.anthropic.models[0]);
   const [key, setKey] = useState(""), [ok, setOk] = useState(false);
   const [sections, setSections] = useState<Section[]>([]), [paste, setPaste] = useState("");
-  const [jd, setJd] = useState(""), [company, setCompany] = useState(""), [role, setRole] = useState(""), [url, setUrl] = useState(""), [tpl, setTpl] = useState<TemplateId>("classic"), [to, setTo] = useState("");
+  const [jd, setJd] = useState(""), [company, setCompany] = useState(""), [role, setRole] = useState(""), [url, setUrl] = useState(""), [tpl, setTpl] = useState<TemplateId>("classic"), [to, setTo] = useState(""), [msgEdit, setMsgEdit] = useState<string | null>(null);
+  const [contact, setContact] = useState<Contact>(EMPTY), [rej, setRej] = useState<S>(new Set());
+  const [letter, setLetter] = useState(""), [apps, setApps] = useState<App[]>([]), [remember, setRemember] = useState(false);
+  useEffect(() => { try { const v = localStorage.getItem("rt-apps"); if (v) { setApps(JSON.parse(v)); setRemember(true); } } catch { /* storage unavailable */ } }, []);
+  const saveApps = (a: App[]) => { setApps(a); try { if (remember) localStorage.setItem("rt-apps", JSON.stringify(a)); } catch { /* ignore */ } };
+  const setRem = (r: boolean) => { setRemember(r); try { if (r) localStorage.setItem("rt-apps", JSON.stringify(apps)); else localStorage.removeItem("rt-apps"); } catch { /* ignore */ } };
   const [res, setRes] = useState<Analysis | null>(null);
   const [pick, setPick] = useState<S>(new Set()), [ack, setAck] = useState<S>(new Set()), [extra, setExtra] = useState<S>(new Set());
   const [toast, setToast] = useState<{ k: "ok" | "bad"; t: string } | null>(null), [busy, setBusy] = useState(false);
@@ -37,10 +48,11 @@ export default function Page() {
   const changed = new Set([...chosen.map((i) => norm(i.w.text)), ...(skillsAdd ? [norm(skillsAdd)] : [])]);
 
   const run = async (f: () => Promise<void>) => { setBusy(true); setToast(null); try { await f(); } catch (e) { setToast({ k: "bad", t: e instanceof Error ? e.message : String(e) }); } setBusy(false); };
-  const reset = () => { setPick(new Set()); setAck(new Set()); setExtra(new Set()); setRes(null); };
-  const load = (t: string) => {
+  const reset = () => { setLetter(""); setPick(new Set()); setAck(new Set()); setRej(new Set()); setExtra(new Set()); setRes(null); };
+  const load = ({ text: t, urls }: Loaded) => {
     if (t.trim().length < 80) throw new Error("Almost no text was found. Use a text-based PDF or DOCX, or paste the text.");
-    setSections(splitSections(t)); reset();
+    const all = splitSections(t), head = all[0]?.name === "Contact" ? all[0].body : "";
+    setContact(parseContact(head, urls)); setSections(all.filter((x) => x.name !== "Contact")); setMsgEdit(null); reset();
   };
   const getJd = () => run(async () => {
     const r = await fetch("/api/jd", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: url.trim() }) });
@@ -55,24 +67,49 @@ export default function Page() {
     const r = await analyse(cfg, [company, role].filter(Boolean).join(" - "), jd, bs, text);
     if (sec && res) {
       setRes({ ...res, rewrites: [...res.rewrites.filter((w) => !bs.some((b) => b.id === w.id)), ...r.rewrites] });
-      const ids = bs.map((b) => b.id); setPick(without(pick, ids)); setAck(without(ack, ids));
+      const ids = bs.map((b) => b.id); setPick(without(pick, ids)); setAck(without(ack, ids)); setRej(without(rej, ids));
     } else { reset(); setRes(r); }
   });
-  const nm = candidateName(final), base = fileBase(nm, company, role);
+  const nm = contact.name.trim(), base = fileBase(nm, company, role);
   const forJob = role && company ? `the ${role} role at ${company}` : role ? `the ${role} role` : company ? `a role at ${company}` : "the open role";
   const subject = `Application for ${role || "the open role"}${company ? " at " + company : ""}${nm ? " - " + nm : ""}`;
-  const body = `Hello,\n\nPlease find my resume attached for ${forJob}.\n\nRegards,\n${nm}`;
+  const defMsg = `Hello,\n\nPlease find my resume attached for ${forJob}.\n\nRegards,\n${nm}`, msg = msgEdit ?? defMsg;
   const wa = `Hello, I'm sharing my resume for ${forJob}.${nm ? " " + nm : ""}`;
-  const mail = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to.trim()) ? to.trim() : "";
-  const pdf = () => run(async () => save(await buildPdf(final, tpl), base + ".pdf"));
-  const docx = () => run(async () => save(await buildDocx(final, tpl), base + ".docx"));
+  const mail = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to.trim()) && !checkEmail(to) ? to.trim() : "";
+  const cErr = contactErrors(contact), blocked = !text || cErr.length > 0;
+  const pending = items.filter((i) => !pick.has(i.b.id) && !rej.has(i.b.id)).length;
+  const okToExport = () => {
+    if (cErr.length) { setToast({ k: "bad", t: "Fix your contact details first: " + cErr[0] }); return false; }
+    return pending === 0 || window.confirm(`${pending} suggested edit${pending > 1 ? "s are" : " is"} not accepted or skipped yet, so ${pending > 1 ? "they" : "it"} won't be in the resume. Continue anyway?`);
+  };
+  const logApp = (to2 = "") => saveApps([{ id: Math.random().toString(36).slice(2, 9), company, role, url: url.trim(), date: new Date().toISOString().slice(0, 10), status: "Applied", to: to2, pct: after.pct }, ...apps]);
+  const letterFlags = letter ? unsupported(letter, text) : [];
+  const makeLetter = () => run(async () => setLetter(await coverLetter(cfg, company, role, jd, text, contact.name.trim())));
+  const letterPdf = () => run(async () => { if (cErr.length) { setToast({ k: "bad", t: "Fix your contact details first: " + cErr[0] }); return; } save(await buildPdf(contact, "", tpl, letter), fileBase(nm, company, role) + "_Cover_Letter.pdf"); });
+  const pdf = () => run(async () => { if (okToExport()) save(await buildPdf(contact, final, tpl), base + ".pdf"); });
+  const docx = () => run(async () => { if (okToExport()) save(await buildDocx(contact, final, tpl), base + ".docx"); });
   const deliver = (kind: "any" | "whatsapp" | "email") => run(async () => {
-    const b = await buildPdf(final, tpl), name = base + ".pdf";
-    if (await share(b, name, kind === "whatsapp" ? wa : body, subject)) return;
+    if (!okToExport()) return;
+    const b = await buildPdf(contact, final, tpl), name = base + ".pdf";
+    if (await share(b, name, kind === "whatsapp" ? wa : msg, subject)) return;
     save(b, name);
     if (kind === "whatsapp") window.open("https://wa.me/?text=" + encodeURIComponent(wa), "_blank", "noopener,noreferrer");
-    if (kind === "email") window.location.href = `mailto:${mail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    if (kind === "email") window.location.href = `mailto:${mail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(msg)}`;
     setToast({ k: "ok", t: `Saved ${name}. Attach it in ${kind === "whatsapp" ? "WhatsApp" : kind === "email" ? "your email" : "your message"}. Browsers can't attach files for you.` });
+  });
+  /** Sends the PDF straight from the site (needs the /api/send function configured); otherwise falls back to the mail app. */
+  const sendMail = () => run(async () => {
+    if (!mail) throw new Error("Enter and check the recipient's email first.");
+    if (!okToExport()) return;
+    const b = await buildPdf(contact, final, tpl), name = base + ".pdf";
+    const r = await fetch("/api/send", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ to: mail, replyTo: contact.email.trim(), name: nm, subject, message: msg, filename: name, pdf: await b64(b) }) }).catch(() => null);
+    if (r?.ok) { logApp(mail); setToast({ k: "ok", t: `Sent to ${mail} with ${name} attached. Replies go to ${contact.email.trim()}.` }); return; }
+    if (!r || [404, 405, 501].includes(r.status)) {
+      save(b, name); window.location.href = `mailto:${mail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(msg)}`;
+      setToast({ k: "ok", t: `Direct sending isn't set up on this site, so your mail app opened and ${name} was saved. Attach it there.` }); return;
+    }
+    throw new Error(((await r.json().catch(() => ({}))) as { reason?: string }).reason ?? "Couldn't send the email.");
   });
   const alert = toast && <div className={"alert " + toast.k} role="status">{toast.t}</div>;
 
@@ -98,7 +135,7 @@ export default function Page() {
   return (<>
     <header className="bar"><h1>Resume Tailor</h1>
       <div className="right"><span className="pill">{P.label}, {cfg.model}</span>
-        <button className="ghost small" onClick={() => { setKey(""); setOk(false); setSections([]); reset(); }}>Disconnect</button></div></header>
+        <button className="ghost small" onClick={() => { setKey(""); setOk(false); setSections([]); setContact(EMPTY); reset(); }}>Disconnect</button></div></header>
     <div className="app">
       <div>
         {alert}
@@ -109,7 +146,7 @@ export default function Page() {
               <input className="vh" type="file" accept=".pdf,.docx,.txt,.md" onChange={(e) => { const f = e.target.files?.[0]; if (f) run(async () => load(await readFile(f))); }} /></label>
             <label htmlFor="pt">Or paste your resume text</label>
             <textarea id="pt" rows={6} value={paste} onChange={(e) => setPaste(e.target.value)} />
-            <div className="row"><button className="ghost" disabled={!paste.trim()} onClick={() => run(async () => load(paste))}>Use pasted text</button></div>
+            <div className="row"><button className="ghost" disabled={!paste.trim()} onClick={() => run(async () => load({ text: normalizeText(paste.trim()), urls: [] }))}>Use pasted text</button></div>
           </>) : (<>
             <p className="note">Each section was read from your file. Fix anything that looks wrong; this is what the AI works from.</p>
             {sections.map((s, i) => (
@@ -118,12 +155,18 @@ export default function Page() {
                 <textarea aria-label={s.name} rows={Math.min(14, Math.max(3, s.body.split("\n").length + 1))} value={s.body}
                   onChange={(e) => setSections(sections.map((x, j) => (j === i ? { ...x, body: e.target.value } : x)))} />
               </details>))}
-            <div className="row"><button className="ghost small" onClick={() => { setSections([]); reset(); }}>Use a different resume</button></div>
+            <div className="row"><button className="ghost small" onClick={() => { setSections([]); setContact(EMPTY); reset(); }}>Use a different resume</button></div>
           </>)}
         </section>
 
         {sections.length > 0 && <section className="card">
-          <div className="card-h"><span className="num">2</span><h2>The job</h2></div>
+          <div className="card-h"><span className="num">2</span><h2>Contact and links</h2>{cErr.length === 0 ? <span className="badge ok">Ready</span> : <span className="badge">{cErr.length} to fix</span>}</div>
+          <p className="note">Read from your resume. Check it: these details and links go at the top of the PDF and Word file.</p>
+          <ContactForm c={contact} set={setContact} />
+        </section>}
+
+        {sections.length > 0 && <section className="card">
+          <div className="card-h"><span className="num">3</span><h2>The job</h2></div>
           <label htmlFor="u">Job link (optional)</label>
           <div className="row"><input id="u" value={url} placeholder="https://" onChange={(e) => setUrl(e.target.value)} />
             <button className="ghost" disabled={busy || !url.trim()} onClick={getJd}>Fetch description</button></div>
@@ -135,7 +178,7 @@ export default function Page() {
         </section>}
 
         {res && <section className="card">
-          <div className="card-h"><span className="num">3</span><h2>Review</h2></div>
+          <div className="card-h"><span className="num">4</span><h2>Review</h2></div>
           <div className="score-row"><div className="score">{after.pct}%</div>
             <div><progress max={100} value={after.pct} /><p className="note">of the job&apos;s {reqs.length} key requirements appear in your final resume (was {before.pct}%). Exact-term match, like an ATS scan.</p></div></div>
           {res.strengths.filter((s) => has(text, s.evidence)).length > 0 && <><h3>Already working for you</h3>
@@ -143,6 +186,9 @@ export default function Page() {
           {mid.miss.length > 0 && <><h3>Skills the job asks for that your resume doesn&apos;t show</h3>
             <p className="note">Add one only if you genuinely have it. Ticking confirms it&apos;s true. Nothing is added automatically.</p>
             {mid.miss.map((s) => <label className="chk" key={s}><input type="checkbox" checked={extra.has(s)} onChange={() => setExtra(toggle(extra, s))} /> I have <b>{s}</b>. Add it to my skills.</label>)}</>}
+          {items.length > 0 && <div className="accept"><span><b>{chosen.length}</b> accepted, <b>{rej.size}</b> skipped, <b>{pending}</b> to review</span>
+            <span className="row tight"><button className="small" onClick={() => { const ok = items.filter((i) => i.bad.length === 0).map((i) => i.b.id); setPick(new Set([...pick, ...ok])); setRej(without(rej, ok)); }}>Accept all verified edits</button>
+              <button className="ghost small" onClick={() => { setPick(new Set()); setRej(new Set(items.map((i) => i.b.id))); }}>Skip all</button></span></div>}
           {items.length === 0 && <p className="note">No safe wording edits found. Your bullets already fit, or the job needs experience your resume doesn&apos;t show.</p>}
           {groups.map((g) => (<div key={g}>
             <div className="grp"><h3>{g}</h3><button className="ghost small" disabled={busy} onClick={() => tailor(g)}>Rework this section</button></div>
@@ -152,11 +198,28 @@ export default function Page() {
                 <div className="cols"><div><small>Original</small>{b.t}</div><div><small>Tailored</small>{w.text}</div></div>
                 <div className="ft">
                   {bad.length > 0 && <label><input type="checkbox" checked={ack.has(b.id)} onChange={() => { setAck(toggle(ack, b.id)); setPick(without(pick, [b.id])); }} /> New items not found in your resume: {bad.join(", ")}. I confirm these are true.</label>}
-                  <label><input type="checkbox" disabled={bad.length > 0 && !ack.has(b.id)} checked={pick.has(b.id)} onChange={() => setPick(toggle(pick, b.id))} /> Use this edit</label>
+                  <span className="row tight"><button className="small" aria-pressed={pick.has(b.id)} disabled={bad.length > 0 && !ack.has(b.id)} onClick={() => { setPick(toggle(pick, b.id)); setRej(without(rej, [b.id])); }}>{pick.has(b.id) ? "Accepted" : "Accept"}</button>
+                    <button className="ghost small" aria-pressed={rej.has(b.id)} onClick={() => { setRej(toggle(rej, b.id)); setPick(without(pick, [b.id])); }}>{rej.has(b.id) ? "Skipped" : "Skip"}</button></span>
                 </div>
               </div>))}
           </div>))}
         </section>}
+
+        {res && <section className="card">
+          <div className="card-h"><span className="num">5</span><h2>Cover letter</h2></div>
+          <p className="note">Written only from facts in your resume. Items it adds that your resume doesn&apos;t contain are flagged.</p>
+          <div className="row"><button disabled={busy || !text} onClick={makeLetter}>{busy ? "Working..." : letter ? "Write again" : "Write cover letter"}</button></div>
+          {letter && <>
+            <label htmlFor="cl2">Edit the letter</label>
+            <textarea id="cl2" rows={14} value={letter} onChange={(e) => setLetter(e.target.value)} />
+            {letterFlags.length > 0 && <p className="fld bad">Not found in your resume: {letterFlags.join(", ")}. Remove or confirm they&apos;re true.</p>}
+            <div className="row"><button disabled={busy || cErr.length > 0} onClick={letterPdf}>Download letter PDF</button>
+              <button className="ghost" onClick={() => setMsgEdit(letter)}>Use as email message</button>
+              <button className="ghost" onClick={() => navigator.clipboard?.writeText(letter)}>Copy</button></div>
+          </>}
+        </section>}
+
+        {sections.length > 0 && <Tracker apps={apps} setApps={saveApps} remember={remember} setRemember={setRem} />}
       </div>
 
       <aside className="side">
@@ -165,19 +228,23 @@ export default function Page() {
             {(Object.keys(TEMPLATES) as TemplateId[]).map((t) => <button key={t} className="ghost" aria-pressed={tpl === t} onClick={() => setTpl(t)}>{TEMPLATES[t].label}</button>)}
           </div>
           <p className="note">{TEMPLATES[tpl].desc}</p>
-          <div className="row"><button disabled={busy || !text} onClick={pdf}>Download PDF</button><button className="ghost" disabled={busy || !text} onClick={docx}>Download Word</button></div>
-          <div className="row"><button className="ghost" disabled={busy || !text} onClick={() => deliver("any")}>Share</button>
-            <button className="ghost" disabled={busy || !text} onClick={() => deliver("whatsapp")}>WhatsApp</button>
-            <button className="ghost" disabled={busy || !text} onClick={() => deliver("email")}>Email</button></div>
-          <input type="email" aria-label="Recruiter email (optional)" placeholder="Recruiter email (optional, used by Email)" value={to} onChange={(e) => setTo(e.target.value)} />
+          {cErr.length > 0 && text && <p className="fld bad">Before exporting: {cErr[0]}{cErr.length > 1 ? ` (+${cErr.length - 1} more)` : ""}</p>}
+          {pending > 0 && <p className="fld">{pending} suggested edit{pending > 1 ? "s" : ""} still to accept or skip.</p>}
+          <div className="row"><button className="ghost" disabled={!company && !role} onClick={() => logApp()}>Log application</button></div>
+          <div className="row"><button disabled={busy || blocked} onClick={pdf}>Download PDF</button><button className="ghost" disabled={busy || blocked} onClick={docx}>Download Word</button></div>
+          <div className="row"><button className="ghost" disabled={busy || blocked} onClick={() => deliver("any")}>Share</button>
+            <button className="ghost" disabled={busy || blocked} onClick={() => deliver("whatsapp")}>WhatsApp</button></div>
+          <div className="mailbox">
+            <h3>Email this resume</h3>
+            <EmailField id="to" label="Recipient email" value={to} onChange={setTo} hint="Press Verify to check the domain." />
+            <label htmlFor="ms">Message</label>
+            <textarea id="ms" rows={5} maxLength={3000} value={msg} onChange={(e) => setMsgEdit(e.target.value)} />
+            <p className="note">Subject: {subject}. The PDF is attached and replies go to {contact.email.trim() || "your email"}.</p>
+            <div className="row"><button disabled={busy || blocked || !mail} onClick={sendMail}>{busy ? "Sending..." : `Send${chosen.length ? " with " + chosen.length + " accepted edit" + (chosen.length > 1 ? "s" : "") : ""}`}</button></div>
+          </div>
           <p className="note">File name: {base}.pdf</p>
         </div>
-        <div className={"paper t-" + tpl} tabIndex={0} aria-label="Resume preview">
-          {text ? (() => {
-            const L = final.split("\n"), { nameIdx, hdrEnd } = layout(L);
-            return L.map((l, i) => <p key={i} className={i === nameIdx ? "pn" : i > nameIdx && i < hdrEnd ? "pk" : i > nameIdx && isHead(l) ? "ph" : changed.has(norm(l.replace(/^[\s•\-–*▪·]+/, ""))) ? "pc" : undefined}>{l || "\u00a0"}</p>);
-          })() : <p className="mute">Your resume will appear here once you add it.</p>}
-        </div>
+        <Preview contact={contact} body={final} tpl={tpl} changed={changed} />
       </aside>
     </div>
   </>);

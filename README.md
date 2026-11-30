@@ -30,3 +30,23 @@ Adding another provider host: add it to connect-src in scripts/csp.mjs and a bra
 Classic, Modern and Compact templates (single-column, ATS-safe) apply to the PDF, Word file and live preview.
 Files are named like Priya_Sharma_Resume_Acme_Data_Analyst.pdf from the resume name, company and role.
 On phones, Share/WhatsApp/Email open the system share sheet with the file attached. On desktop the PDF downloads and a pre-filled WhatsApp or email draft opens; browsers can't attach files automatically.
+
+## Contact, links and verification
+Name, location, email, mobile and links are read from the resume header (and the PDF's own link annotations) into a form. They are checked before any export:
+- Email: format, common typos (gmial.com), and a mail-server lookup over DNS-over-HTTPS (cloudflare-dns.com is allowed in connect-src).
+- Mobile: country code and length/format rules (India: 10 digits starting 6-9). Proving you own a number needs an SMS service, which this static site doesn't have.
+- Links: LinkedIn, GitHub, portfolio, Drive/Notion/Dropbox and social sites are checked by domain and path. Only http(s) links are allowed. They become clickable in the PDF, Word file and preview.
+
+## Review and email
+Each suggested edit can be Accepted or Skipped, or use "Accept all verified edits". Exporting with edits still undecided asks for confirmation.
+"Send" emails the PDF directly through `functions/api/send.ts` (Resend). Add `RESEND_API_KEY` and `MAIL_FROM` (an address on a domain verified in Resend) under Cloudflare Pages > Settings > Variables, and a rate-limit rule for /api/send.
+Without them, Send saves the PDF and opens your mail app.
+
+## Layout
+`src/lib/resume.ts` decides what each line is (heading, company, role + date, bullet, text). The PDF reader (`parse.ts`) rebuilds paragraphs and bullets from line geometry; the preview, PDF and Word export all render from the same rows, with justified text and real bullets.
+
+## Cover letter and application tracker
+The cover letter is written from the resume's facts only; anything not in the resume is flagged. The tracker keeps a list of applications in memory, with CSV export; "Remember" stores it in this browser only (off by default).
+
+## Staying on free tiers
+Hosting: Cloudflare Pages free. AI: bring your own key; Gemini and Groq have free tiers and Ollama is free and local. Email: Resend's free plan (about 100 emails/day) via /api/send, optional; without it the mail app opens. Nothing in the app needs a paid service.

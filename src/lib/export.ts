@@ -1,5 +1,7 @@
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
-import { AlignmentType, BorderStyle, Document, Packer, Paragraph, TextRun } from "docx";
+import { PDFDocument, PDFString, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { AlignmentType, BorderStyle, Document, ExternalHyperlink, LevelFormat, Packer, Paragraph, TabStopType, TextRun } from "docx";
+import { rows, splitLabel, BULLET, type Row } from "./resume";
+import { segments, type Contact } from "./contact";
 
 export type TemplateId = "classic" | "modern" | "compact";
 type Tpl = { label: string; desc: string; serif: boolean; body: number; head: number; name: number; lh: number; margin: number; center: boolean; accent: [number, number, number]; hex: string };
@@ -11,67 +13,139 @@ export const TEMPLATES: Record<TemplateId, Tpl> = {
 };
 
 const clean = (s: string) => s.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, "-")
-  .replace(/[•▪·]/g, "-").replace(/[^\x20-\x7E\xA0-\xFF\n]/g, "");
-export const isHead = (l: string) => /^[A-Z][A-Z &/]{2,}$/.test(l.trim());
-
-/** First non-empty line is the name; lines up to the first heading are the contact block. */
-export function layout(lines: string[]) {
-  const nameIdx = lines.findIndex((l) => l.trim());
-  const fh = lines.findIndex((l, i) => i > nameIdx && isHead(l));
-  return { nameIdx, hdrEnd: fh < 0 ? nameIdx + 1 : fh };
-}
-export function candidateName(text: string) {
-  const l = text.split("\n").map((s) => s.trim()).find(Boolean) ?? "";
-  return l.length <= 40 && !/[@\d]/.test(l) ? l : "";
-}
+  .replace(/[\u25AA\u00B7]/g, BULLET).replace(/[^\x20-\x7E\xA0-\xFF\n\u2022]/g, "");
 const slug = (s: string) => s.normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "_").slice(0, 30);
 /** e.g. Priya_Sharma_Resume_Acme_Data_Analyst */
 export const fileBase = (name: string, company: string, role: string) =>
   ([name, "Resume", company, role].map(slug).filter(Boolean).join("_") || "Resume").slice(0, 100);
 
-export async function buildPdf(text: string, id: TemplateId): Promise<Blob> {
+type Run = { w: string; f: PDFFont };
+
+/** Cover letter text -> text rows. Short line groups (like the sign-off) keep their line breaks. */
+const letterRows = (t: string): Row[] => t.split(/\n\s*\n/).flatMap((p): Row[] => {
+  const ls = p.split("\n").map((l) => l.trim()).filter(Boolean);
+  const r: Row[] = ls.every((l) => l.length < 45) ? ls.map((l) => ({ k: "text", t: l })) : [{ k: "text", t: ls.join(" ") }];
+  return [...r, { k: "blank", t: "" }];
+});
+
+export async function buildPdf(c: Contact, body: string, id: TemplateId, letter?: string): Promise<Blob> {
   const T = TEMPLATES[id], pdf = await PDFDocument.create();
   const reg = await pdf.embedFont(T.serif ? StandardFonts.TimesRoman : StandardFonts.Helvetica);
   const bold = await pdf.embedFont(T.serif ? StandardFonts.TimesRomanBold : StandardFonts.HelveticaBold);
-  const W = 595.28, H = 841.89, M = T.margin, ink = rgb(0.1, 0.1, 0.1), acc = rgb(...T.accent);
+  const ital = await pdf.embedFont(T.serif ? StandardFonts.TimesRomanItalic : StandardFonts.HelveticaOblique);
+  const W = 595.28, H = 841.89, M = T.margin, CW = W - 2 * M, ink = rgb(0.1, 0.1, 0.1), acc = rgb(...T.accent), blue = rgb(0.07, 0.33, 0.8);
   let page = pdf.addPage([W, H]), y = H - M;
-  const lines = clean(text).split("\n"), { nameIdx, hdrEnd } = layout(lines);
-  lines.forEach((raw, li) => {
-    const isName = li === nameIdx, head = !isName && li > nameIdx && isHead(raw);
-    const font = isName || head ? bold : reg, size = isName ? T.name : head ? T.head : T.body;
-    const out: string[] = []; let line = "";
-    for (const w of raw.trim().split(/\s+/)) {
-      const t = line ? line + " " + w : w;
-      if (line && font.widthOfTextAtSize(t, size) > W - 2 * M) { out.push(line); line = w; } else line = t;
+  const need = (h: number) => { if (y - h < M) { page = pdf.addPage([W, H]); y = H - M; } };
+  const w = (f: PDFFont, t: string, s: number) => f.widthOfTextAtSize(t, s);
+  const link = (url: string, x: number, yy: number, wd: number, h: number) => {
+    const ref = pdf.context.register(pdf.context.obj({ Type: "Annot", Subtype: "Link", Rect: [x, yy, x + wd, yy + h], Border: [0, 0, 0], A: { Type: "Action", S: "URI", URI: PDFString.of(url) } }));
+    page.node.addAnnot(ref);
+  };
+  /** Greedy wrap of word runs; `first` is the width available on the first line. */
+  const wrap = (runs: Run[], size: number, width: number): Run[][] => {
+    const lines: Run[][] = []; let cur: Run[] = [], len = 0;
+    for (const r of runs) {
+      const ww = w(r.f, r.w, size), sp = cur.length ? w(reg, " ", size) : 0;
+      if (cur.length && len + sp + ww > width) { lines.push(cur); cur = [r]; len = ww; } else { cur.push(r); len += sp + ww; }
     }
-    out.push(line);
-    if (head) y -= 8;
-    for (const l of out) {
-      if (y < M) { page = pdf.addPage([W, H]); y = H - M; }
-      const x = T.center && li < hdrEnd ? (W - font.widthOfTextAtSize(l, size)) / 2 : M;
-      page.drawText(l, { x, y, size, font, color: isName || head ? acc : ink });
-      y -= isName ? T.name + 4 : T.lh;
+    if (cur.length) lines.push(cur);
+    return lines;
+  };
+  /** Draws word runs; with `justify`, extra space is spread evenly between words so both edges line up. */
+  const drawLine = (ln: Run[], x: number, size: number, width: number, justify: boolean) => {
+    const sp = w(reg, " ", size), tot = ln.reduce((a, r) => a + w(r.f, r.w, size), 0), gaps = ln.length - 1;
+    const stretch = justify && gaps > 0 ? (width - tot) / gaps : sp, gap = stretch > sp * 0.8 && stretch < sp * 4 ? stretch : sp;
+    ln.forEach((r) => { page.drawText(r.w, { x, y, size, font: r.f, color: ink }); x += w(r.f, r.w, size) + gap; });
+  };
+  const para = (runs: Run[], x: number, width: number, size = T.body) => {
+    const ls = wrap(runs, size, width);
+    ls.forEach((ln, i) => { need(T.lh); drawLine(ln, x, size, width, i < ls.length - 1); y -= T.lh; });
+  };
+  const words = (t: string, f: PDFFont): Run[] => t.split(/\s+/).filter(Boolean).map((x) => ({ w: x, f }));
+
+  // Name and clickable contact row
+  need(T.name + 24);
+  const nm = clean(c.name).trim();
+  if (nm) {
+    page.drawText(nm, { x: T.center ? (W - w(bold, nm, T.name)) / 2 : M, y: y - T.name + 4, size: T.name, font: bold, color: acc });
+    y -= T.name + 10;
+  }
+  type Item = { text: string; url?: string };
+  const items: Item[] = segments(c).map((s) => ({ text: clean(s.text), url: s.url }));
+  const sepW = w(reg, "  |  ", T.body), lines: Item[][] = [[]];
+  let len = 0;
+  for (const it of items) {
+    const iw = w(reg, it.text, T.body), cur = lines[lines.length - 1];
+    if (cur.length && len + sepW + iw > CW) { lines.push([it]); len = iw; } else { cur.push(it); len += (cur.length > 1 ? sepW : 0) + iw; }
+  }
+  if (items.length) for (const ln of lines) {
+    need(T.lh);
+    const total = ln.reduce((a, it, i) => a + w(reg, it.text, T.body) + (i ? sepW : 0), 0);
+    let x = T.center ? (W - total) / 2 : M;
+    ln.forEach((it, i) => {
+      if (i) { page.drawText("  |  ", { x, y, size: T.body, font: reg, color: ink }); x += sepW; }
+      const iw = w(reg, it.text, T.body);
+      page.drawText(it.text, { x, y, size: T.body, font: reg, color: it.url ? blue : ink });
+      if (it.url) { link(it.url, x, y - 2, iw, T.body + 2); page.drawLine({ start: { x, y: y - 1.5 }, end: { x: x + iw, y: y - 1.5 }, thickness: 0.5, color: blue }); }
+      x += iw;
+    });
+    y -= T.lh;
+  }
+
+  for (const r of letter ? letterRows(clean(letter)) : rows(clean(body))) {
+    if (r.k === "blank") { if (letter) y -= 8; continue; }
+    if (r.k === "head") {
+      need(T.head + 40); y -= 8;
+      page.drawText(r.t.toUpperCase(), { x: M, y, size: T.head, font: bold, color: acc });
+      page.drawLine({ start: { x: M, y: y - 3.5 }, end: { x: W - M, y: y - 3.5 }, thickness: 0.7, color: acc });
+      y -= T.lh + 3;
+    } else if (r.k === "company") {
+      need(T.lh * 3); y -= 3;
+      page.drawText(r.t, { x: M, y, size: T.body + 0.5, font: bold, color: ink }); y -= T.lh;
+    } else if (r.k === "role") {
+      need(T.lh * 2);
+      if (r.t) page.drawText(r.t, { x: M, y, size: T.body, font: ital, color: ink });
+      if (r.d) page.drawText(r.d, { x: W - M - w(reg, r.d, T.body), y, size: T.body, font: reg, color: ink });
+      y -= T.lh;
+    } else if (r.k === "bullet") {
+      const ind = 13; need(T.lh);
+      page.drawText(BULLET, { x: M + 3, y, size: T.body, font: reg, color: ink });
+      para(words(r.t, reg), M + ind, CW - ind); y -= 1.5;
+    } else {
+      const lb = splitLabel(r.t);
+      para(lb ? [...words(lb[0], bold), ...words(lb[1], reg)] : words(r.t, reg), M, CW); y -= 1.5;
     }
-    if (head) { const ry = y + T.lh - 3; page.drawLine({ start: { x: M, y: ry }, end: { x: W - M, y: ry }, thickness: 0.6, color: acc }); y -= 3; }
-  });
-  pdf.setTitle("Resume");
+  }
+  pdf.setTitle((nm ? nm + " - " : "") + (letter ? "Cover letter" : "Resume")); pdf.setAuthor(nm);
   return new Blob([(await pdf.save()) as BlobPart], { type: "application/pdf" });
 }
 
-export function buildDocx(text: string, id: TemplateId): Promise<Blob> {
-  const T = TEMPLATES[id], font = T.serif ? "Times New Roman" : "Calibri", m = T.margin * 20;
-  const lines = text.split("\n"), { nameIdx, hdrEnd } = layout(lines);
-  const paras = lines.map((l, i) => {
-    const isName = i === nameIdx, head = !isName && i > nameIdx && isHead(l);
-    return new Paragraph({
-      alignment: T.center && i < hdrEnd ? AlignmentType.CENTER : AlignmentType.LEFT,
-      spacing: { before: head ? 200 : 0, after: isName || head ? 60 : 20 },
-      border: head ? { bottom: { style: BorderStyle.SINGLE, size: 6, color: T.hex, space: 1 } } : undefined,
-      children: [new TextRun({ text: l.trim(), bold: isName || head, font, color: isName || head ? T.hex : "1A1A1A",
-        size: Math.round((isName ? T.name : head ? T.head : T.body) * 2) })],
-    });
+export function buildDocx(c: Contact, body: string, id: TemplateId): Promise<Blob> {
+  const T = TEMPLATES[id], font = T.serif ? "Times New Roman" : "Calibri", m = T.margin * 20, tw = 11906 - 2 * m, sz = Math.round(T.body * 2);
+  const base = { font, size: sz, color: "1A1A1A" };
+  const ps: Paragraph[] = [];
+  const nm = c.name.trim();
+  const al = T.center ? AlignmentType.CENTER : AlignmentType.LEFT;
+  if (nm) ps.push(new Paragraph({ alignment: al, spacing: { after: 40 }, children: [new TextRun({ text: nm, bold: true, font, color: T.hex, size: Math.round(T.name * 2) })] }));
+  const kids: (TextRun | ExternalHyperlink)[] = [];
+  segments(c).forEach((s, i) => {
+    if (i) kids.push(new TextRun({ ...base, text: "  |  " }));
+    kids.push(s.url ? new ExternalHyperlink({ link: s.url, children: [new TextRun({ text: s.text, font, size: sz, color: "1155CC", underline: {} })] }) : new TextRun({ ...base, text: s.text }));
   });
-  return Packer.toBlob(new Document({ title: "Resume", sections: [{ properties: { page: { margin: { top: m, right: m, bottom: m, left: m } } }, children: paras }] }));
+  if (kids.length) ps.push(new Paragraph({ alignment: al, spacing: { after: 60 }, children: kids }));
+  for (const r of rows(body)) {
+    if (r.k === "blank") continue;
+    if (r.k === "head") ps.push(new Paragraph({ keepNext: true, spacing: { before: 200, after: 80 }, border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: T.hex, space: 1 } }, children: [new TextRun({ text: r.t.toUpperCase(), bold: true, font, color: T.hex, size: Math.round(T.head * 2) })] }));
+    else if (r.k === "company") ps.push(new Paragraph({ keepNext: true, spacing: { before: 80, after: 0 }, children: [new TextRun({ ...base, text: r.t, bold: true })] }));
+    else if (r.k === "role") ps.push(new Paragraph({ keepNext: true, spacing: { after: 20 }, tabStops: [{ type: TabStopType.RIGHT, position: tw }], children: [new TextRun({ ...base, text: r.t, italics: true }), new TextRun({ ...base, text: r.d ? "\t" + r.d : "" })] }));
+    else if (r.k === "bullet") ps.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, numbering: { reference: "bul", level: 0 }, spacing: { after: 30 }, children: [new TextRun({ ...base, text: r.t })] }));
+    else { const lb = splitLabel(r.t); ps.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, spacing: { after: 40 }, children: lb ? [new TextRun({ ...base, text: lb[0] + " ", bold: true }), new TextRun({ ...base, text: lb[1] })] : [new TextRun({ ...base, text: r.t })] })); }
+  }
+  return Packer.toBlob(new Document({
+    title: nm ? nm + " - Resume" : "Resume", creator: nm || "Resume",
+    numbering: { config: [{ reference: "bul", levels: [{ level: 0, format: LevelFormat.BULLET, text: BULLET, alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 360, hanging: 260 } } } }] }] },
+    sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: m, right: m, bottom: m, left: m } } }, children: ps }],
+  }));
 }
 
 export function save(blob: Blob, name: string) {

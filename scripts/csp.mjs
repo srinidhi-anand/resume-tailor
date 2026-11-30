@@ -11,7 +11,7 @@ const csp = [
   "default-src 'none'",
   `script-src 'self' ${[...hashes].join(" ")}`,
   "style-src 'self'", "img-src 'self' data:", "font-src 'self'",
-  "connect-src 'self' https://api.anthropic.com https://generativelanguage.googleapis.com https://api.groq.com https://api.openai.com https://openrouter.ai http://localhost:11434 http://127.0.0.1:11434",
+  "connect-src 'self' https://cloudflare-dns.com https://api.anthropic.com https://generativelanguage.googleapis.com https://api.groq.com https://api.openai.com https://openrouter.ai http://localhost:11434 http://127.0.0.1:11434",
   "worker-src 'self' blob:", "manifest-src 'self'",
   "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join("; ");

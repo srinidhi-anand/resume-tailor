@@ -61,3 +61,25 @@ ul.l{margin:4px 0;padding-left:20px;font-size:14px}
 .t-classic .ph{font-family:"Times New Roman",Times,serif;font-size:13px}
 .t-modern{font:13px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}.t-modern .pn,.t-modern .ph{color:#1f4090}.t-modern .ph{border-bottom-color:#1f4090}
 .t-compact{font:11.5px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;padding:28px 32px}.t-compact .pn{font-size:18px}
+/* Resume preview structure */
+.paper h4.ph{font:700 12px var(--sans);letter-spacing:.06em;margin:16px 0 6px;padding-bottom:2px;border-bottom:1px solid #d5d5d0;text-transform:uppercase}
+.t-classic h4.ph{font-family:"Times New Roman",Times,serif;font-size:13px}.t-modern h4.ph{color:#1f4090;border-bottom-color:#1f4090}
+.paper .pk{margin-bottom:6px}.paper .pk a{color:#1155cc;text-decoration:underline}.paper .sep{color:#888}
+.paper .pco{font-weight:700;margin:8px 0 0}
+.paper .pr{display:flex;justify-content:space-between;gap:12px;margin:0 0 2px}.paper .pr span{white-space:nowrap}
+.paper .pb,.paper .pt{text-align:justify;hyphens:auto}
+.paper .pb{position:relative;padding-left:16px}.paper .pb::before{content:"\2022";position:absolute;left:4px}
+.paper .pc{background:#fff3cf;border-left:0;margin-left:0;box-shadow:-3px 0 0 #d99a00}
+/* Contact, verification, accept flow, email */
+.fld{font-size:12.5px;margin:4px 0 0;color:var(--mute)}.fld.ok{color:var(--ok)}.fld.bad{color:var(--bad)}
+.row.tight{margin-top:0;flex-wrap:nowrap}.row.tight input{min-width:0}.row.tight button{flex:none}
+select.cc{width:auto;max-width:48%;flex:none}
+.lnk{display:grid;grid-template-columns:150px 1fr auto auto;gap:8px;align-items:center;margin:8px 0}.lnk .fld{grid-column:1/-1;margin:0}
+@media(max-width:600px){.lnk{grid-template-columns:1fr 1fr}.lnk input{grid-column:1/-1}}
+.btn-link{font-size:13px;font-weight:600;color:var(--accent)}
+.accept{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 4px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--soft);font-size:13px}
+button[aria-pressed=true]:not(.seg button){background:var(--ok);border-color:var(--ok);color:var(--on-accent)}
+button.ghost[aria-pressed=true]:not(.seg button){background:transparent;color:var(--mute);border-color:var(--mute)}
+.mailbox{margin-top:14px;padding-top:6px;border-top:1px solid var(--line)}.mailbox h3{margin:8px 0 0}
+.mailbox textarea{font-size:13px}
+.app-row{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}.app-row select{width:auto}
