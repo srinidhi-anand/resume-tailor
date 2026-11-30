@@ -25,3 +25,8 @@ Adding another provider host: add it to connect-src in scripts/csp.mjs and a bra
 - No storage, no cookies, no analytics, no runtime CDN. Dependencies are pinned; Dependabot is enabled.
 - scripts/csp.mjs writes out/_headers with a CSP that allows no inline script except hashed ones.
 - The job-link function only fetches allowlisted job sites, re-checks redirects, and never uses logins.
+
+## Templates and sharing
+Classic, Modern and Compact templates (single-column, ATS-safe) apply to the PDF, Word file and live preview.
+Files are named like Priya_Sharma_Resume_Acme_Data_Analyst.pdf from the resume name, company and role.
+On phones, Share/WhatsApp/Email open the system share sheet with the file attached. On desktop the PDF downloads and a pre-filled WhatsApp or email draft opens; browsers can't attach files automatically.
