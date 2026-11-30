@@ -9,7 +9,7 @@ export type Analysis = { requirements: string[]; strengths: { point: string; evi
 export const PROVIDERS: Record<Provider, { label: string; models: string[]; needsKey: boolean; hint: string }> = {
   anthropic: { label: "Anthropic (Claude)", models: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"], needsKey: true, hint: "Key starts with sk-ant-" },
   gemini: { label: "Google Gemini", models: ["gemini-2.5-flash", "gemini-2.5-pro"], needsKey: true, hint: "Key from Google AI Studio" },
-  groq: { label: "Groq", models: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"], needsKey: true, hint: "Key from console.groq.com" },
+  groq: { label: "Groq", models: ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"], needsKey: true, hint: "Key from console.groq.com" },
   openai: { label: "OpenAI", models: ["gpt-4o-mini", "gpt-4o"], needsKey: true, hint: "Key from platform.openai.com" },
   openrouter: { label: "OpenRouter (many models)", models: ["anthropic/claude-sonnet-4.5", "meta-llama/llama-3.3-70b-instruct"], needsKey: true, hint: "Key from openrouter.ai" },
   ollama: { label: "Ollama (local, no key)", models: ["llama3.1", "qwen2.5"], needsKey: false, hint: "Start Ollama with OLLAMA_ORIGINS set to this site's address. Nothing leaves your computer" },
@@ -38,7 +38,8 @@ async function ask(c: Cfg, system: string, user: string, max: number): Promise<s
         generationConfig: { temperature: 0, responseMimeType: "application/json", maxOutputTokens: Math.max(max, 8192) } })) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
     return (j.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("");
   }
-  const msgs = [{ role: "system", content: system }, { role: "user", content: user }];
+  // JSON mode on Groq/OpenAI requires the word "json" in the messages, so always say it in the user turn.
+  const msgs = [{ role: "system", content: system }, { role: "user", content: user + "\n\nRespond with a JSON object only." }];
   if (c.provider === "ollama") {
     const j = (await send("http://localhost:11434/api/chat", {},
       { model: c.model, stream: false, format: "json", options: { temperature: 0, num_ctx: 8192 }, messages: msgs })) as { message?: { content?: string } };

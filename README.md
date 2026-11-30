@@ -9,8 +9,8 @@ Every AI edit must quote its source text, and code blocks any new number, tool o
     npm run build && npx wrangler pages dev out   # production build with the /api/jd function and headers
 
 ## Deploy (GitHub -> Actions -> Cloudflare Pages, free tier)
-1. Push this folder to a new GitHub repo (main branch). Commit package-lock.json.
-2. Cloudflare: `npx wrangler login`, then `npx wrangler pages project create resume-tailor --production-branch=main`.
+1. Push this folder to a new GitHub repo (main or master, both work). Commit package-lock.json.
+2. Cloudflare: `npx wrangler login`, then `npx wrangler pages project create resume-tailor --production-branch=main` (use master here if that is your branch).
 3. Create an API token with "Cloudflare Pages: Edit" only. Copy your Account ID.
 4. GitHub repo > Settings > Secrets and variables > Actions: add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
 5. Push to main. Actions runs typecheck + build + deploy. Site: https://resume-tailor.pages.dev

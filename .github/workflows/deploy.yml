@@ -1,6 +1,6 @@
 name: Deploy
 on:
-  push: { branches: [main] }
+  push: { branches: [main, master] }
 permissions: { contents: read }
 jobs:
   deploy:
@@ -16,4 +16,4 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy out --project-name=resume-tailor --branch=main
+          command: pages deploy out --project-name=resume-tailor --branch=${{ github.ref_name }}
