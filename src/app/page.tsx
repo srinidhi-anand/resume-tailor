@@ -149,7 +149,7 @@ export default function Page() {
             <p className="note">Each section was read from your file. Fix anything that looks wrong; this is what the AI works from.</p>
             {sections.map((s, i) => (
               <details className="sec" key={i} open>
-                <summary>{s.name}<span className="mute">{splitBullets(s.body).length} bullets</span></summary>
+                <summary>{s.name}<span className="mute">{splitBullets([s]).length} bullets</span></summary>
                 <textarea aria-label={s.name} rows={Math.min(14, Math.max(3, s.body.split("\n").length + 1))} value={s.body}
                   onChange={(e) => setSections(sections.map((x, j) => (j === i ? { ...x, body: e.target.value } : x)))} />
               </details>))}
