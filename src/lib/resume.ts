@@ -20,7 +20,7 @@ export function joinWrapped(a: string, b: string): string {
   return a + " " + b;
 }
 
-const HEAD_WORD = /^(?:professional|career|executive|work|employment|relevant|core|technical|key|selected|academic|personal|notable|volunteer|research|award?|research?|publication?|achievement?|honours|summary|profile|objective|experience|history|education|skills?|competencies|projects?|certifications?|licenses|achievements|publications|recognition|languages|interests|training|references|and|statement)$/i;
+const HEAD_WORD = /^(?:professional|career|executive|work|employment|relevant|core|technical|key|selected|academic|personal|notable|volunteer|research|awards?|research?|publication?|achievement?|honours|summary|profile|objective|experience|history|education|skills?|competencies|projects?|certifications?|licenses|achievements|publications|recognition|languages|interests|training|references|and|statement)$/i;
 /** Section heading: made only of known heading words ("Research and Publications"), or a short ALL-CAPS line with no digits. */
 export const isHeading = (l: string) => {
   const raw = l.trim().replace(/:$/, "");
