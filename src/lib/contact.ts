@@ -117,10 +117,16 @@ export function contactErrors(c: Contact): string[] {
 /** Pulls name, email, phone, location and links out of the header block of a resume (and PDF link annotations). */
 export function parseContact(header: string, urls: string[]): Contact {
   const c: Contact = { ...EMPTY, links: [] }, lines = header.split("\n").map((l) => l.trim()).filter(Boolean);
-  c.name = lines[0] && lines[0].length <= 50 && !/[@\d]/.test(lines[0]) ? lines[0] : "";
-  const toks = lines.slice(c.name ? 1 : 0).flatMap((l) => l.split(/\s*[|\u2022\u00B7\u2014\u25AA]\s*|\s{3,}/)).map((t) => t.trim()).filter(Boolean);
+  const SEP = /\s*[|\u2022\u00B7\u2014\u25AA]\s*|\s{3,}/, TITLE = /\s*[-\u2013\u2014|:]\s*(?:master\s+)?(?:resume|cv|curriculum vitae)\b.*$/i;
+  const split = (l: string) => l.split(SEP).map((t) => t.trim()).filter(Boolean);
+  const t0 = lines[0] ? split(lines[0].replace(TITLE, "")) : [];
+  // The name is the first token of the first line, even when email/phone follow on the same line; "Name - Master Resume" titles are cut.
+  const named = t0.length > 0 && /^[A-Za-z][A-Za-z .'-]{1,48}$/.test(t0[0]) && t0[0].split(/\s+/).length <= 5 && !/resume|curriculum/i.test(t0[0]);
+  c.name = named ? t0[0] : "";
+  const toks = [...(named ? t0.slice(1) : lines[0] ? split(lines[0]) : []), ...lines.slice(1).flatMap(split)];
   const add = (u: string) => { const n = normUrl(u); if (n && !c.links.some((l) => l.url.toLowerCase() === n.toLowerCase())) c.links.push({ id: "l" + c.links.length + Math.random().toString(36).slice(2, 5), kind: guessKind(n), url: n }); };
   for (const t of toks) {
+    if ((c.name && t.toLowerCase() === c.name.toLowerCase()) || /(?:resume|curriculum vitae)$/i.test(t)) continue;
     const em = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.exec(t);
     if (em) { if (!c.email) c.email = em[0]; continue; }
     const ph = /(\+?\d[\d\s().-]{7,17}\d)/.exec(t);

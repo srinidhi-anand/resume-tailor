@@ -24,6 +24,28 @@ export function toLines(items: It[], page: number): Ln[] {
   }).filter((l) => l.s);
 }
 
+const PAGE_NUM = /^(?:page\s*)?\d+(?:\s*(?:of|\/)\s*\d+)?$/i;
+/** Drops page numbers and running headers/footers: lines repeated at the top or bottom edge of most pages. */
+export function stripRunning(lines: Ln[], pages: number): Ln[] {
+  if (pages < 1) return lines;
+  const key = (s: string) => s.toLowerCase().replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
+  const by = new Map<number, Ln[]>();
+  lines.forEach((l) => by.set(l.page, [...(by.get(l.page) ?? []), l]));
+  const seen = new Map<string, Set<number>>(), edges = new Set<Ln>();
+  by.forEach((ls, p) => [...ls.slice(0, 2), ...ls.slice(-2)].forEach((l) => {
+    edges.add(l);
+    const k = key(l.s), st = seen.get(k) ?? new Set<number>();
+    st.add(p); seen.set(k, st);
+  }));
+  const need = Math.max(2, Math.ceil(pages * 0.6));
+  return lines.filter((l) => {
+    if (!edges.has(l)) return true;
+    if (PAGE_NUM.test(l.s.trim())) return false;
+    if (pages < 2 || isHeading(l.s) || /@|linkedin|github/i.test(l.s)) return true;
+    return (seen.get(key(l.s))?.size ?? 0) < need;
+  });
+}
+
 const mode = (a: number[]) => { const m = new Map<number, number>(); a.forEach((v) => { const k = Math.round(v / 2) * 2; m.set(k, (m.get(k) ?? 0) + 1); }); return [...m].sort((x, y) => y[1] - x[1])[0]?.[0] ?? 0; };
 
 /**
@@ -68,7 +90,7 @@ export async function readFile(f: File): Promise<Loaded> {
       for (const a of (await pg.getAnnotations()) as { subtype?: string; url?: string }[])
         if (a.subtype === "Link" && a.url && !urls.includes(a.url)) urls.push(a.url);
     }
-    return { text: normalizeText(mergeLines(lines.map((l) => ({ ...l, s: normalizeText(l.s) })))), urls };
+    return { text: normalizeText(mergeLines(stripRunning(lines, pdf.numPages).map((l) => ({ ...l, s: normalizeText(l.s) })))), urls };
   }
   if (ext === "docx") {
     const mammoth = await import("mammoth/mammoth.browser");

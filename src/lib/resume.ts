@@ -11,7 +11,7 @@ export const stripMark = (l: string) => l.replace(MARK, "").trim();
 /** Repairs ligatures and turns every bullet style into "• text". Does not merge lines. */
 export function normalizeText(t: string): string {
   return LIG.reduce((s, [a, b]) => s.replace(a, b), t).replace(/\r/g, "").split("\n")
-    .map((l) => (MARK.test(l) ? BULLET + " " + stripMark(l) : l.replace(/[ \t]+/g, " ").trim())).join("\n");
+    .map((l) => (MARK.test(l) ? BULLET + " " + stripMark(l) : l.replace(/[ \t]+/g, " ").trim()).replace(/,(?=[A-Za-z])/g, ", ")).join("\n");
 }
 
 /** Joins a wrapped line onto the one before it, repairing "multi-\ntenant" style hyphen breaks. */
@@ -20,11 +20,14 @@ export function joinWrapped(a: string, b: string): string {
   return a + " " + b;
 }
 
-const HEADS = /^(professional summary|summary|profile|objective|career objective|experience|work experience|professional experience|employment( history)?|education|skills|core skills|technical skills|key skills|projects|certifications?|achievements|awards|publications|languages|interests|training)$/i;
-/** Section heading: a known name, or a short ALL-CAPS line with no digits. */
+const HEAD_WORD = /^(?:professional|career|executive|work|employment|relevant|core|technical|key|selected|academic|personal|notable|volunteer|research|awards?|honou?rs|summary|profile|objective|experience|history|education|skills?|competencies|projects?|certifications?|licenses|achievements|publications|recognition|languages|interests|training|references|and|statement)$/i;
+/** Section heading: made only of known heading words ("Research and Publications"), or a short ALL-CAPS line with no digits. */
 export const isHeading = (l: string) => {
-  const t = l.trim().replace(/:$/, "");
-  return !!t && t.length < 40 && !hasMark(t) && (HEADS.test(t) || /^[A-Z][A-Z &/,-]{2,}$/.test(t));
+  const raw = l.trim().replace(/:$/, "");
+  if (!raw || raw.length >= 45 || hasMark(l.trim())) return false;
+  const w = raw.replace(/\s*&\s*/g, " and ").split(/\s+/).filter(Boolean);
+  const known = w.length <= 5 && w.every((x) => HEAD_WORD.test(x)) && !/^and$/i.test(w[0]) && !/^and$/i.test(w[w.length - 1]);
+  return known || /^[A-Z][A-Z &/,-]{3,}$/.test(raw);
 };
 
 const MON = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\\.?";
@@ -37,7 +40,7 @@ export type Row = { k: "head" | "company" | "role" | "bullet" | "text" | "blank"
 
 /** Label like "Tech Stack:" at the start of a line (shown bold). */
 export function splitLabel(t: string): [string, string] | null {
-  const m = /^([A-Z][A-Za-z/& ]{2,24}):\s+(.+)$/.exec(t);
+  const m = /^([A-Z][A-Za-z0-9/&+#.\- ]{2,40}):\s+(.+)$/.exec(t);
   return m ? [m[1] + ":", m[2]] : null;
 }
 
@@ -60,4 +63,26 @@ export function rows(body: string): Row[] {
     out.push({ k: work && l.length >= 45 && !splitLabel(l) ? "bullet" : "text", t: l, sec });
   });
   return out;
+}
+
+/**
+ * Repairs lines broken by PDF/Word extraction, for every input type:
+ * a bare bullet glyph joins the line after it; a line (or bullet) that starts in lowercase continues the line before it;
+ * a line after a trailing colon ("DOI:", "Stack:") continues that label. Headings, role/date lines and blank lines are never joined.
+ */
+export function repairText(t: string): string {
+  const out: string[] = []; let pend = false;
+  for (const raw of t.split("\n")) {
+    let l = raw.trim();
+    if (l && !stripMark(l)) { pend = true; continue; }
+    if (pend && l && !hasMark(l)) l = BULLET + " " + l;
+    pend = false;
+    const prev = out[out.length - 1], body = stripMark(l);
+    const canJoin = !!l && !!prev && !isHeading(l) && !isHeading(stripMark(prev)) && !isDated(prev) && !isDated(l);
+    const lower = /^[a-z(]/.test(body) && !/[.!?;]$/.test(prev ?? "");
+    const afterColon = /:$/.test(prev ?? "") && !splitLabel(body);
+    if (canJoin && (lower || afterColon)) out[out.length - 1] = joinWrapped(prev!, body);
+    else out.push(l);
+  }
+  return out.join("\n");
 }

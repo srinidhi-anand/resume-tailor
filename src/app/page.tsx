@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { analyse, coverLetter, testConn, PROVIDERS, type Provider, type Analysis } from "@/lib/llm";
-import { unsupported, splitBullets, splitSections, joinSections, checkRewrite, applyEdits, has, norm, coverage, type Section, type Bullet } from "@/lib/verify";
+import { unsupported, splitBullets, splitSections, joinSections, checkRewrite, applyEdits, addSkills, rankSkills, orderSections, has, norm, coverage, type Section, type Bullet } from "@/lib/verify";
 import { readFile, type Loaded } from "@/lib/parse";
-import { normalizeText } from "@/lib/resume";
+import { normalizeText, repairText } from "@/lib/resume";
 import { buildPdf, buildDocx, save, share, TEMPLATES, fileBase, type TemplateId } from "@/lib/export";
 import { parseContact, contactErrors, checkEmail, EMPTY, type Contact } from "@/lib/contact";
 import { ContactForm, EmailField } from "./ContactForm";
@@ -31,27 +31,25 @@ export default function Page() {
   const P = PROVIDERS[provider], cfg = { provider, model: model.trim(), key: key.trim() };
 
   const text = useMemo(() => joinSections(sections), [sections]);
-  const bullets = useMemo(() => splitBullets(text), [text]);
-  const secOf = (b: Bullet) => sections.find((s) => s.body.includes(b.t))?.name ?? "Other";
+  const bullets = useMemo(() => splitBullets(sections), [sections]);
+  const secOf = (b: Bullet) => b.sec;
   const items = useMemo(() => (res?.rewrites ?? []).map((w) => checkRewrite(bullets, w, text)).filter((x) => x !== null), [res, bullets, text]);
   const chosen = items.filter((i) => pick.has(i.b.id));
-  const edited = applyEdits(text, chosen.map((i) => ({ from: i.b.t, to: i.w.text })));
+  // Only short skill-like terms may be offered as "skills you may have"; sentences from the job text are dropped.
+  const okReq = (r: string) => r.length >= 2 && r.length <= 40 && r.trim().split(/\s+/).length <= 4 && !/[,;]|\.$/.test(r);
+  const reqs = (res?.requirements ?? []).filter((r) => okReq(r) && norm(jd).includes(norm(r)));
+  const editedSecs = applyEdits(sections, chosen.map((i) => ({ b: i.b, to: i.w.text })));
+  const edited = joinSections(editedSecs);
   const skillsAdd = [...extra].join(", ");
-  const final = (() => {
-    if (!extra.size) return edited;
-    const s = splitSections(edited), i = s.findIndex((x) => /skill/i.test(x.name));
-    if (i >= 0) s[i] = { ...s[i], body: s[i].body + "\n" + skillsAdd }; else s.push({ name: "Skills", body: skillsAdd });
-    return joinSections(s);
-  })();
-  const reqs = (res?.requirements ?? []).filter((r) => norm(jd).includes(norm(r)));
+  const final = joinSections(orderSections(rankSkills(addSkills(editedSecs, [...extra]), reqs)));
   const before = coverage(text, reqs), mid = coverage(edited, reqs), after = coverage(final, reqs);
-  const changed = new Set([...chosen.map((i) => norm(i.w.text)), ...(skillsAdd ? [norm(skillsAdd)] : [])]);
+  const changed = new Set([...chosen.map((i) => norm(i.w.text)), ...(skillsAdd ? [norm("Additional skills: " + skillsAdd)] : [])]);
 
   const run = async (f: () => Promise<void>) => { setBusy(true); setToast(null); try { await f(); } catch (e) { setToast({ k: "bad", t: e instanceof Error ? e.message : String(e) }); } setBusy(false); };
   const reset = () => { setLetter(""); setPick(new Set()); setAck(new Set()); setRej(new Set()); setExtra(new Set()); setRes(null); };
   const load = ({ text: t, urls }: Loaded) => {
     if (t.trim().length < 80) throw new Error("Almost no text was found. Use a text-based PDF or DOCX, or paste the text.");
-    const all = splitSections(t), head = all[0]?.name === "Contact" ? all[0].body : "";
+    const all = splitSections(repairText(t)), head = all[0]?.name === "Contact" ? all[0].body : "";
     setContact(parseContact(head, urls)); setSections(all.filter((x) => x.name !== "Contact")); setMsgEdit(null); reset();
   };
   const getJd = () => run(async () => {
@@ -194,7 +192,7 @@ export default function Page() {
             <div className="grp"><h3>{g}</h3><button className="ghost small" disabled={busy} onClick={() => tailor(g)}>Rework this section</button></div>
             {items.filter((i) => secOf(i.b) === g).map(({ b, w, bad }) => (
               <div key={b.id} className={"chg" + (bad.length ? " flag" : "")}>
-                <div className="top"><span>Suggested edit</span><span className={"chip" + (bad.length ? " bad" : "")}>{bad.length ? "Not in your resume" : "Verified against your resume"}</span></div>
+                <div className="top"><span>Suggested edit{w.req ? ` \u00b7 ${w.req}` : ""}</span><span className={"chip" + (bad.length ? " bad" : "")}>{bad.length ? "Not in your resume" : "Verified against your resume"}</span></div>
                 <div className="cols"><div><small>Original</small>{b.t}</div><div><small>Tailored</small>{w.text}</div></div>
                 <div className="ft">
                   {bad.length > 0 && <label><input type="checkbox" checked={ack.has(b.id)} onChange={() => { setAck(toggle(ack, b.id)); setPick(without(pick, [b.id])); }} /> New items not found in your resume: {bad.join(", ")}. I confirm these are true.</label>}
