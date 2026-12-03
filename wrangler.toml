@@ -1,3 +1,7 @@
 name = "resume-tailor"
 pages_build_output_dir = "out"
 compatibility_date = "2025-01-01"
+
+[[kv_namespaces]]
+binding = "RATE_LIMIT"                  # The variable name you will use in your code
+id = "e648db3ad90c4c928f418dcbd342f70d"
