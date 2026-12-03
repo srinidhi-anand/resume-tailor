@@ -2,7 +2,19 @@
 // Secrets/vars: APP_TOKEN (shared bearer token), OPENROUTER_API_KEY, OR_MODELS (optional, comma list, tried in order).
 // Safety: bearer token (constant-time compare), only extension/same-origin callers, size caps, no cookies, no logging of content.
 // Add a Cloudflare rate-limiting rule for /api/tailor (e.g. 30 requests / minute per IP).
-type Env = { APP_TOKEN?: string; OPENROUTER_API_KEY?: string; OR_MODELS?: string };
+type KV = { get(k: string): Promise<string | null>; put(k: string, v: string, o?: { expirationTtl: number }): Promise<void> };
+// RATE_LIMIT is an optional KV binding (Pages > Settings > Functions > KV namespace bindings). Free KV allows ~1,000 writes/day.
+type Env = { APP_TOKEN?: string; OPENROUTER_API_KEY?: string; OR_MODELS?: string; RATE_LIMIT?: KV };
+
+// Approximate per-IP limiter (KV is eventually consistent): abuse protection, not a hard guarantee.
+async function overLimit(kv: KV | undefined, ip: string, max = 20): Promise<boolean> {
+  if (!kv) return false;
+  const key = `rl:${ip}:${Math.floor(Date.now() / 60_000)}`;
+  const n = Number((await kv.get(key).catch(() => null)) ?? 0);
+  if (n >= max) return true;
+  await kv.put(key, String(n + 1), { expirationTtl: 120 }).catch(() => {});
+  return false;
+}
 const H = { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const out = (o: object, status = 200) => new Response(JSON.stringify(o), { status, headers: H });
 
@@ -23,6 +35,7 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
   if (origin && !origin.startsWith("chrome-extension://") && origin !== new URL(request.url).origin) return out({ ok: false, reason: "Forbidden" }, 403);
   const token = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
   if (!token || !safeEqual(token, env.APP_TOKEN)) return out({ ok: false, reason: "Unauthorized" }, 401);
+  if (await overLimit(env.RATE_LIMIT, request.headers.get("cf-connecting-ip") ?? "unknown")) return out({ ok: false, reason: "Too many requests. Wait a minute and try again." }, 429);
 
   let d: { system?: unknown; user?: unknown; max?: unknown };
   try { d = (await request.json()) as typeof d; } catch { return out({ ok: false, reason: "Bad request." }, 400); }
