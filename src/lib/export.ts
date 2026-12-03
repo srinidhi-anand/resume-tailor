@@ -54,7 +54,8 @@ export async function buildPdf(c: Contact, body: string, id: TemplateId, letter?
   /** Draws word runs; with `justify`, extra space is spread evenly between words so both edges line up. */
   const drawLine = (ln: Run[], x: number, size: number, width: number, justify: boolean) => {
     const sp = w(reg, " ", size), tot = ln.reduce((a, r) => a + w(r.f, r.w, size), 0), gaps = ln.length - 1;
-    const stretch = justify && gaps > 0 ? (width - tot) / gaps : sp, gap = stretch > sp * 0.8 && stretch < sp * 4 ? stretch : sp;
+    const rawStretch = justify && gaps > 0 ? (width - tot) / gaps : sp;
+    const gap = rawStretch >= sp * 0.85 && rawStretch <= sp * 2.6 ? rawStretch : sp;
     ln.forEach((r) => { page.drawText(r.w, { x, y, size, font: r.f, color: ink }); x += w(r.f, r.w, size) + gap; });
   };
   const para = (runs: Run[], x: number, width: number, size = T.body) => {
@@ -68,7 +69,7 @@ export async function buildPdf(c: Contact, body: string, id: TemplateId, letter?
   const nm = clean(c.name).trim();
   if (nm) {
     page.drawText(nm, { x: T.center ? (W - w(bold, nm, T.name)) / 2 : M, y: y - T.name + 4, size: T.name, font: bold, color: acc });
-    y -= T.name + 10;
+    y -= T.name + 8;
   }
   type Item = { text: string; url?: string };
   const items: Item[] = segments(c).map((s) => ({ text: clean(s.text), url: s.url }));
@@ -89,31 +90,34 @@ export async function buildPdf(c: Contact, body: string, id: TemplateId, letter?
       if (it.url) { link(it.url, x, y - 2, iw, T.body + 2); page.drawLine({ start: { x, y: y - 1.5 }, end: { x: x + iw, y: y - 1.5 }, thickness: 0.5, color: blue }); }
       x += iw;
     });
-    y -= T.lh;
+    y -= T.lh + 2;
   }
 
   for (const r of letter ? letterRows(clean(letter)) : rows(clean(body))) {
     if (r.k === "blank") { if (letter) y -= 8; continue; }
     if (r.k === "head") {
-      need(T.head + 40); y -= 8;
+      need(T.head + 36); y -= 9;
       page.drawText(r.t.toUpperCase(), { x: M, y, size: T.head, font: bold, color: acc });
-      page.drawLine({ start: { x: M, y: y - 3.5 }, end: { x: W - M, y: y - 3.5 }, thickness: 0.7, color: acc });
-      y -= T.lh + 3;
+      page.drawLine({ start: { x: M, y: y - 3.5 }, end: { x: W - M, y: y - 3.5 }, thickness: 0.75, color: acc });
+      y -= T.lh + 4;
     } else if (r.k === "company") {
-      need(T.lh * 3); y -= 3;
+      need(T.lh * 3); y -= 4;
       page.drawText(r.t, { x: M, y, size: T.body + 0.5, font: bold, color: ink }); y -= T.lh;
     } else if (r.k === "role") {
       need(T.lh * 2);
       if (r.t) page.drawText(r.t, { x: M, y, size: T.body, font: ital, color: ink });
       if (r.d) page.drawText(r.d, { x: W - M - w(reg, r.d, T.body), y, size: T.body, font: reg, color: ink });
-      y -= T.lh;
+      y -= T.lh + 2;
     } else if (r.k === "bullet") {
-      const ind = 13; need(T.lh);
-      page.drawText(BULLET, { x: M + 3, y, size: T.body, font: reg, color: ink });
-      para(words(r.t, reg), M + ind, CW - ind); y -= 1.5;
+      const ind = 12; need(T.lh);
+      page.drawText(BULLET, { x: M + 2, y, size: T.body, font: reg, color: ink });
+      const lb = splitLabel(r.t);
+      para(lb ? [...words(lb[0], bold), ...words(lb[1], reg)] : words(r.t, reg), M + ind, CW - ind);
+      y -= 3;
     } else {
       const lb = splitLabel(r.t);
-      para(lb ? [...words(lb[0], bold), ...words(lb[1], reg)] : words(r.t, reg), M, CW); y -= 1.5;
+      para(lb ? [...words(lb[0], bold), ...words(lb[1], reg)] : words(r.t, reg), M, CW);
+      y -= 3.5;
     }
   }
   pdf.setTitle((nm ? nm + " - " : "") + (letter ? "Cover letter" : "Resume")); pdf.setAuthor(nm);

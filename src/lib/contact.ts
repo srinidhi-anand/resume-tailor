@@ -1,5 +1,5 @@
 export type LinkKind = "linkedin" | "github" | "portfolio" | "drive" | "social" | "other";
-export type Link = { id: string; kind: LinkKind; url: string };
+export type Link = { id: string; kind: LinkKind; label?: string; url: string };
 export type Contact = { name: string; location: string; email: string; cc: string; phone: string; links: Link[] };
 export const EMPTY: Contact = { name: "", location: "", email: "", cc: "IN", phone: "", links: [] };
 

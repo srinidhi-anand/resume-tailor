@@ -2,15 +2,19 @@
 // Needs two secrets in Cloudflare Pages > Settings > Variables: RESEND_API_KEY and MAIL_FROM (an address on a domain you verified in Resend).
 // If they are missing it answers 501 and the site falls back to the phone share sheet / mail app.
 // Safety: same-origin only, one recipient, size and type checks, plain-text body only, no HTML, no cookies. Add a rate-limit rule for /api/send.
-type Env = { RESEND_API_KEY?: string; MAIL_FROM?: string };
+type Env = { RESEND_API_KEY?: string; MAIL_FROM?: string; APP_TOKEN?: string };
 const H = { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const out = (o: object, status = 200) => new Response(JSON.stringify(o), { status, headers: H });
 const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
 const line = (s: unknown, max: number) => String(s ?? "").replace(/[\r\n\u0000-\u001f]+/g, " ").trim().slice(0, max);
 
 export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
-  if (request.headers.get("origin") !== new URL(request.url).origin) return out({ ok: false, reason: "Forbidden" }, 403);
+  const origin = request.headers.get("origin") ?? "";
+  const sameSite = origin === new URL(request.url).origin;
+  if (!sameSite && !origin.startsWith("chrome-extension://")) return out({ ok: false, reason: "Forbidden" }, 403);
   if (!env.RESEND_API_KEY || !env.MAIL_FROM) return out({ ok: false, reason: "not_configured" }, 501);
+  // The extension must present the shared token; the website itself is covered by the same-origin rule.
+  if (!sameSite && (!env.APP_TOKEN || (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "") !== env.APP_TOKEN)) return out({ ok: false, reason: "Unauthorized" }, 401);
   let d: Record<string, unknown>;
   try { d = (await request.json()) as Record<string, unknown>; } catch { return out({ ok: false, reason: "Bad request." }, 400); }
   const to = line(d.to, 120), replyTo = line(d.replyTo, 120), subject = line(d.subject, 150) || "Resume", name = line(d.name, 60).replace(/[<>"@]/g, "");
